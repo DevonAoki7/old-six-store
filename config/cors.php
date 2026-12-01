@@ -19,9 +19,15 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'],
+    'allowed_origins' => [
+        'http://localhost:5173',
+        'https://dev.shopdev.com',
+    ],
 
-    'allowed_origins_patterns' => [],
+    // ngrok 免费域名每次启动都会变，用正则匹配，避免每次改配置
+    'allowed_origins_patterns' => [
+        '~^https://[a-z0-9-]+\.ngrok-free\.dev$~i',
+    ],
 
     'allowed_headers' => ['*'],
 
@@ -29,6 +35,7 @@ return [
 
     'max_age' => 0,
 
-    'supports_credentials' => false,
+    // 前端 fetch 带 credentials: 'include'，ACAO 不能是 '*'，必须回显具体 Origin
+    'supports_credentials' => true,
 
 ];

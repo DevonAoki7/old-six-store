@@ -10,9 +10,13 @@ class ShopHelper
 {
     public static ShopModel $shop;
 
-    public static function init(ShopModel $shop)
+    public static string $shopCountryCode = '';
+
+    public static function init(ShopModel $shop, ?string $shopCountryCode = null)
     {
         self::$shop = $shop;
+        self::$shopCountryCode = self::resolveShopCountryCode($shop, $shopCountryCode);
+
         DB::purge('mysql_shop');
         $baseDbConfig = null;
         if ($shop->is_eu == 1) {
@@ -36,5 +40,20 @@ class ShopHelper
     public static function getShop()
     {
         return self::$shop;
+    }
+
+    public static function getShopCountryCode(): string
+    {
+        return self::$shopCountryCode;
+    }
+
+    private static function resolveShopCountryCode(ShopModel $shop, ?string $countryCode): string
+    {
+        if ((int) $shop->is_multiple_market === 1) {
+            return strtoupper(trim((string) $countryCode));
+        }
+
+        // 单市场店铺沿用 MMOS 约定忽略请求国家，默认 US。
+        return 'US';
     }
 }

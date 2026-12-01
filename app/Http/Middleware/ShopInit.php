@@ -37,7 +37,10 @@ class ShopInit
                 Response::HTTP_NOT_FOUND
             );
         }
-        ShopHelper::init($currentShop);
+        ShopHelper::init(
+            $currentShop,
+            (string) $request->header('X-MMOS-SHOP-COUNTRY', '')
+        );
 
         return $next($request);
     }

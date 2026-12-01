@@ -8,6 +8,7 @@ use App\Repositories\Shop\AuthIdpConfigsRepository;
 use App\Helpers\ShopHelper;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
 
 class OidcAuthBusiness
 {
@@ -38,7 +39,6 @@ class OidcAuthBusiness
         // shop 由 ShopInitOidc 中间件校验并初始化（从 /{shop}/... 路径参数取），
         // 这里直接从上下文取，auth_idp_configs 已切到该店业务库。
         $shop = ShopHelper::getShop();
-
         // 2. client_id 必须能对应到该店的 IdP 配置（存在且可用）
         $idpConfig = $this->authIdpConfigsRepository->findByAttr(['client_id' => $clientId]);
         if (empty($idpConfig)) {
@@ -48,7 +48,6 @@ class OidcAuthBusiness
                 Response::HTTP_BAD_REQUEST
             );
         }
-
         // 3. redirect_uri 必须在注册的白名单内
         // model 已 casts 两个字段为 array；严格比较避免类型混淆
         if (! in_array($redirectUri, $idpConfig->login_redirect_uris, true)) {
@@ -75,8 +74,10 @@ class OidcAuthBusiness
 
         // 5. PKCE：method 必须与 discovery 声明一致；challenge 格式合法
         $this->validatePkce($codeChallenge, $codeChallengeMethod, $redirectUri, $state);
-
-        // 6. 跳登录页：state 带加密后的完整 authorize URL（mmos 方案）。
+        Log::info('redirecting to login page: ' . $shop->primary_domain . '/auth/shop/login?' . http_build_query([
+            'state' => Crypt::encrypt($fullUrl),
+        ]));
+        // 6. 跳登录页：state 带加密后的完整 authorize URL。
         //    登录成功后 login 接口解密还原本 URL、追加 token 再跳回 authorize 第二趟，
         //    Shopify 的原始参数（state/nonce/code_challenge）都还在 URL 里，无需 Redis 中转。
         return redirect()->away($shop->primary_domain . '/auth/shop/login?' . http_build_query([

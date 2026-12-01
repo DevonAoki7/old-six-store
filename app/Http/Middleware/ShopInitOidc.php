@@ -9,6 +9,7 @@ use App\Repositories\Manage\ShopRepository;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Illuminate\Support\Facades\Log;
 
 /**
  * OIDC 路由的店铺初始化：shop 来自 URL 路径 /{shop}/...（Shopify 重定向不带 X-Mmos-Shop 头）。
@@ -25,6 +26,7 @@ class ShopInitOidc
 
     public function handle(Request $request, Closure $next)
     {
+        Log::debug('ShopInitOidc', ['shop' => $request->route('shop')]);
         $shopName = $request->route('shop');
 
         // 用 getPlainShopList 而不是 find：find 声明返回 ShopModel，
@@ -43,7 +45,10 @@ class ShopInitOidc
             );
         }
 
-        ShopHelper::init($shop);
+        ShopHelper::init(
+            $shop,
+            (string) $request->cookie('login_country_code', '')
+        );
 
         return $next($request);
     }

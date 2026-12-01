@@ -41,6 +41,10 @@ class RouteServiceProvider extends ServiceProvider
             Route::middleware('api')
                 ->prefix('openapi')
                 ->group(base_path('routes/openapiCommon.php'));
+            
+            Route::middleware('api')
+                ->prefix('openapi')
+                ->group(base_path('routes/openapi.php'));
         });
     }
 }

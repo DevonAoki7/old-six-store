@@ -20,7 +20,12 @@ return new class extends Migration
     public function up(): void
     {
         for ($slot = 0; $slot < 5; $slot++) {
-            Schema::create("customer_shard_{$slot}", function (Blueprint $table) {
+            $tableName = "customer_shard_{$slot}";
+            if (Schema::hasTable($tableName)) {
+                continue;
+            }
+
+            Schema::create($tableName, function (Blueprint $table) {
                 $table->unsignedBigInteger('id')->primary();            // 雪花 ID，不自增；OIDC sub = (string)id
                 $table->string('email')->unique();                      // 片内唯一，全局唯一由 email→id 索引层兜底
                 $table->string('password')->nullable();                 // Shopify JSON 无此字段，IdP 验登录必需
@@ -28,6 +33,7 @@ return new class extends Migration
                 $table->string('first_name')->nullable();
                 $table->string('last_name')->nullable();
                 $table->string('phone', 32)->nullable();                // 脏数据，不加唯一、不做 E.164 校验
+                $table->string('country_code', 8)->nullable()->comment('注册/首次登录时的市场国家简码');
                 $table->string('state', 16)->default('ENABLED');        // 存 Shopify 原枚举，别压成 bool
                 $table->string('shopify_gid')->nullable();
                 $table->unsignedBigInteger('shopify_customer_id')->nullable()->index();
