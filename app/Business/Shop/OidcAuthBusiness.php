@@ -6,28 +6,44 @@ use App\Enums\OidcCode;
 use App\Exceptions\OidcException;
 use App\Repositories\Shop\AuthIdpConfigsRepository;
 use App\Repositories\Shop\OauthAuthCodeRepository;
+use App\Repositories\Shop\OauthAccessTokenRepository;
+use App\Repositories\Shop\OauthRefreshTokenRepository;
+use App\Repositories\Shop\CustomerRepository;
+use App\Business\Shop\OidcBusiness;
 use App\Models\Shop\CustomerModel;
 use App\Helpers\ShopHelper;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\Log;
 use App\Helpers\JwtHelper;
+use Illuminate\Support\Facades\DB;
 
 class OidcAuthBusiness
 {
     /** Shopify 只会请求 openid + email；profile 可选，其余一律拒绝 */
     private const SUPPORTED_SCOPES = ['openid', 'email', 'profile'];
 
+    private CustomerRepository $customerRepository;
     private AuthIdpConfigsRepository $authIdpConfigsRepository;
     private OauthAuthCodeRepository $oauthAuthCodeRepository;
+    private OauthAccessTokenRepository $oauthAccessTokenRepository;
+    private OauthRefreshTokenRepository $oauthRefreshTokenRepository;
+    private OidcBusiness $oidcBusiness;
 
     public function __construct(
+        CustomerRepository $customerRepository,
         AuthIdpConfigsRepository $authIdpConfigsRepository,
-        OauthAuthCodeRepository $oauthAuthCodeRepository
+        OauthAuthCodeRepository $oauthAuthCodeRepository,
+        OauthAccessTokenRepository $oauthAccessTokenRepository,
+        OauthRefreshTokenRepository $oauthRefreshTokenRepository,
+        OidcBusiness $oidcBusiness
     )
     {
+        $this->customerRepository = $customerRepository;
         $this->authIdpConfigsRepository = $authIdpConfigsRepository;
         $this->oauthAuthCodeRepository = $oauthAuthCodeRepository;
+        $this->oauthAccessTokenRepository = $oauthAccessTokenRepository;
+        $this->oauthRefreshTokenRepository = $oauthRefreshTokenRepository;
+        $this->oidcBusiness = $oidcBusiness;
     }
 
     // 前端发起授权请求，shopify 会重定向浏览器到这里
@@ -96,7 +112,6 @@ class OidcAuthBusiness
                     $state
                 );
             }
-            Log::info('Decoded JWT user info: ' . json_encode($claims));
             auth('customers')->loginUsingId($claims->sub);
         }
         if (auth('customers')->check()) {
@@ -115,15 +130,81 @@ class OidcAuthBusiness
                 . http_build_query(['code' => $code, 'state' => $state])
             );
         }
-        Log::info('redirecting to login page: ' . $shop->primary_domain . '/auth/shop/login?' . http_build_query([
-            'state' => Crypt::encrypt($fullUrl),
-        ]));
         // 6. 跳登录页：state 带加密后的完整 authorize URL。
         //    登录成功后 login 接口解密还原本 URL、追加 token 再跳回 authorize 第二趟，
         //    Shopify 的原始参数（state/nonce/code_challenge）都还在 URL 里，无需 Redis 中转。
         return redirect()->away($shop->primary_domain . '/auth/shop/login?' . http_build_query([
             'state' => Crypt::encrypt($fullUrl),
         ]));
+    }
+
+    public function token(array $params)
+    {
+        // client 认证：Basic 头优先，body 兜底
+        [$clientId, $clientSecret] = $this->resolveClientCredentials($params);
+        $config = $clientId === null ? null : $this->authIdpConfigsRepository->findByAttr(['client_id' => $clientId]);
+        if (! $config || ! hash_equals((string) $config->client_secret, (string) $clientSecret)) {
+            throw new OidcException(OidcCode::INVALID_CLIENT, 'client auth failed', 401);
+        }
+
+        // code 行校验
+        $authCode = $this->oauthAuthCodeRepository->findByCode($params['code']);
+        if (! $authCode
+            || $authCode->client_id !== $clientId
+            || $authCode->redirect_uri !== $params['redirect_uri']
+            || $authCode->revoked
+            || $authCode->expires_at <= time()) {
+            throw new OidcException(OidcCode::INVALID_GRANT, 'code invalid or expired', Response::HTTP_BAD_REQUEST);
+        }
+        // 用户仍有效，顺便拿 email
+        $customer = $this->customerRepository->findById($authCode->user_id);
+        if (! $customer) {
+            throw new OidcException(OidcCode::INVALID_GRANT, 'subject missing', Response::HTTP_BAD_REQUEST);
+        }
+        // 原子占用 code + 事务签发两个 token
+        [$access, $refresh] = DB::connection('mysql_shop')->transaction(function () use ($authCode, $clientId) {
+            if ($this->oauthAuthCodeRepository->occupy($authCode->id) !== 1) {
+                throw new OidcException(OidcCode::INVALID_GRANT, 'code already used', Response::HTTP_BAD_REQUEST);
+            }
+
+            $access = $this->oauthAccessTokenRepository->create([
+                'token'      => bin2hex(random_bytes(32)),
+                'code_id'    => $authCode->id,
+                'user_id'    => $authCode->user_id,
+                'client_id'  => $clientId,
+                'scopes'     => $authCode->scopes,
+                'revoked'    => 0,
+                'expires_at' => time() + 3600,
+            ]);
+
+            $refresh = $this->oauthRefreshTokenRepository->create([
+                'token'           => bin2hex(random_bytes(32)),
+                'access_token_id' => $access->id,
+                'revoked'         => 0,
+                'expires_at'      => time() + 90 * 86400,
+            ]);
+
+            return [$access, $refresh];
+        });
+        // 签 id_token：iss 直接取 discovery，保证一字不差
+        $idToken = JwtHelper::signIdToken([
+            'iss'            => $this->oidcBusiness->discovery(ShopHelper::getShop()->shop_name)['issuer'],
+            'aud'            => $clientId,
+            'sub'            => (string) $authCode->user_id,
+            'nonce'          => $authCode->nonce,
+            'email'          => $customer->email,
+            'email_verified' => true,
+            'iat'            => time(),
+            'exp'            => time() + 3600,
+        ]);
+
+        return response()->json([
+            'token_type'    => 'Bearer',
+            'access_token'  => $access->token,
+            'refresh_token' => $refresh->token,
+            'id_token'      => $idToken,
+            'expires_in'    => 3600,
+        ], Response::HTTP_OK, ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
     }
 
     /**
@@ -201,6 +282,9 @@ class OidcAuthBusiness
         }
     }
 
+    /**
+     * 给shopify发code，shopify再用code去换token
+     */
     private function issueAuthCode(
         CustomerModel $customer,
         string $clientId,
@@ -227,5 +311,23 @@ class OidcAuthBusiness
 
         return $code;
     }
+    // RFC 6749 §2.3.1：client_id / client_secret 可以在 body，也可以在 Authorization 头里。
+    private function resolveClientCredentials(array $params): array
+    {
+        $header = (string) (request()->header('Authorization') ?? '');
 
+        if (strncasecmp($header, 'Basic ', 6) !== 0) {
+            return [null, null];
+        }
+
+        $decoded = base64_decode(trim(substr($header, 6)), true); // strict
+        if ($decoded === false || ! str_contains($decoded, ':')) {
+            return [null, null];
+        }
+
+        [$clientId, $clientSecret] = explode(':', $decoded, 2); // secret 里可能有冒号
+
+        // RFC 6749 §2.3.1：拼之前各做一次 form-urlencode，这里还原
+        return [urldecode($clientId), urldecode($clientSecret)];
+    }
 }

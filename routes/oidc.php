@@ -27,4 +27,5 @@ Route::middleware('shopInitOidc')->prefix('/{shop}')->group(function () {
     Route::get('jwks.json', [OidcController::class, 'jwks']);
     
     Route::get('authorize', [OidcAuthController::class, 'authorize']);
+    Route::post('token', [OidcAuthController::class, 'token']);
 });

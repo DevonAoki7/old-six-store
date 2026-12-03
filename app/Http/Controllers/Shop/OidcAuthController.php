@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Shop;
 
 use Illuminate\Routing\Controller;
 use App\Http\Requests\Shop\AuthorizeRequest;
+use App\Http\Requests\Shop\TokenRequest;
 use App\Business\Shop\OidcAuthBusiness;
 
 class OidcAuthController extends Controller
@@ -19,5 +20,9 @@ class OidcAuthController extends Controller
         $params['shop'] = $request->route('shop');
         $params['fullUrl'] = $request->fullUrl();
         return $this->oidcAuthBusiness->authorize($params);
+    }
+    public function token(TokenRequest $request)
+    {
+        return $this->oidcAuthBusiness->token($request->validated());
     }
 }

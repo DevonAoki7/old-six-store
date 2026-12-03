@@ -33,4 +33,10 @@ class JwtHelper
             return false;
         }
     }
+
+    public static function signIdToken(array $claims): string
+    {
+        $privateKey = file_get_contents(app_path('Ssl/Oidc/oidc-private.pem'));
+        return JWT::encode($claims, $privateKey, 'RS256', 'oidc-rs256-2026-11');
+    }
 }

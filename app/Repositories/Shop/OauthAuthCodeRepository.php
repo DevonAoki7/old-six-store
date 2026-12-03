@@ -17,4 +17,15 @@ class OauthAuthCodeRepository
     {
         return $this->oauthAuthCodeModel->create($data);
     }
+    public function findByCode(string $code): ?OauthAuthCodeModel
+    {
+        return $this->oauthAuthCodeModel->where('code', $code)->first();
+    }
+    public function occupy(int $id): int
+    {
+        return $this->oauthAuthCodeModel
+            ->where('id', $id)
+            ->where('revoked', 0)
+            ->update(['revoked' => 1]);
+    }
 }
