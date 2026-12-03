@@ -5,10 +5,13 @@ namespace App\Business\Shop;
 use App\Enums\OidcCode;
 use App\Exceptions\OidcException;
 use App\Repositories\Shop\AuthIdpConfigsRepository;
+use App\Repositories\Shop\OauthAuthCodeRepository;
+use App\Models\Shop\CustomerModel;
 use App\Helpers\ShopHelper;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
+use App\Helpers\JwtHelper;
 
 class OidcAuthBusiness
 {
@@ -16,10 +19,15 @@ class OidcAuthBusiness
     private const SUPPORTED_SCOPES = ['openid', 'email', 'profile'];
 
     private AuthIdpConfigsRepository $authIdpConfigsRepository;
+    private OauthAuthCodeRepository $oauthAuthCodeRepository;
 
-    public function __construct(AuthIdpConfigsRepository $authIdpConfigsRepository)
+    public function __construct(
+        AuthIdpConfigsRepository $authIdpConfigsRepository,
+        OauthAuthCodeRepository $oauthAuthCodeRepository
+    )
     {
         $this->authIdpConfigsRepository = $authIdpConfigsRepository;
+        $this->oauthAuthCodeRepository = $oauthAuthCodeRepository;
     }
 
     // 前端发起授权请求，shopify 会重定向浏览器到这里
@@ -31,8 +39,10 @@ class OidcAuthBusiness
             'response_type' => $responseType,
             'scope' => $scope,
             'state' => $state,
+            'nonce' => $nonce,
             'fullUrl' => $fullUrl,
         ] = $params;
+        $token = $params['token'] ?? null;
         // AuthorizeRequest 里这两项是 nullable，未传时 validated() 不含 key
         $codeChallenge       = $params['code_challenge'] ?? null;
         $codeChallengeMethod = $params['code_challenge_method'] ?? null;
@@ -74,6 +84,37 @@ class OidcAuthBusiness
 
         // 5. PKCE：method 必须与 discovery 声明一致；challenge 格式合法
         $this->validatePkce($codeChallenge, $codeChallengeMethod, $redirectUri, $state);
+        // 第二次authorize 请求，token是包含用户id的jwt
+        if (!empty($token)) {
+            $claims = JwtHelper::decodeJwt($token);
+            if (!$claims) {
+                throw new OidcException(
+                    OidcCode::ACCESS_DENIED,
+                    'invalid login state token',
+                    Response::HTTP_BAD_REQUEST,
+                    $redirectUri,
+                    $state
+                );
+            }
+            Log::info('Decoded JWT user info: ' . json_encode($claims));
+            auth('customers')->loginUsingId($claims->sub);
+        }
+        if (auth('customers')->check()) {
+            $code = $this->issueAuthCode(
+                auth('customers')->user(),
+                $clientId,
+                $redirectUri,
+                $scope,
+                $nonce,
+                $codeChallenge,
+                $codeChallengeMethod
+            );
+
+            return redirect()->away(
+                $redirectUri . (str_contains($redirectUri, '?') ? '&' : '?')
+                . http_build_query(['code' => $code, 'state' => $state])
+            );
+        }
         Log::info('redirecting to login page: ' . $shop->primary_domain . '/auth/shop/login?' . http_build_query([
             'state' => Crypt::encrypt($fullUrl),
         ]));
@@ -159,4 +200,32 @@ class OidcAuthBusiness
             );
         }
     }
+
+    private function issueAuthCode(
+        CustomerModel $customer,
+        string $clientId,
+        string $redirectUri,
+        string $scope,
+        string $nonce,
+        ?string $codeChallenge,
+        ?string $codeChallengeMethod
+    ): string {
+        $code = bin2hex(random_bytes(32));
+
+        $this->oauthAuthCodeRepository->create([
+            'code'                  => $code,
+            'user_id'               => $customer->getAuthIdentifier(),
+            'client_id'             => $clientId,
+            'redirect_uri'          => $redirectUri,   // RFC 要求绑定
+            'scopes'                => $scope,
+            'code_challenge'        => $codeChallenge ?? '',
+            'code_challenge_method' => $codeChallengeMethod ?? '',
+            'nonce'                 => $nonce,
+            'revoked'               => 0,
+            'expires_at'            => time() + 600,
+        ]);
+
+        return $code;
+    }
+
 }

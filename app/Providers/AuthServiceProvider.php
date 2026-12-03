@@ -4,6 +4,9 @@ namespace App\Providers;
 
 // use Illuminate\Support\Facades\Gate;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Auth;
+use App\Auth\CustomerProvider;
+use App\Repositories\Shop\CustomerRepository;
 
 class AuthServiceProvider extends ServiceProvider
 {
@@ -21,6 +24,10 @@ class AuthServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        Auth::provider('customer-shard', function ($app, array $config) {
+            return new CustomerProvider(
+                $app->make(CustomerRepository::class)
+            );
+        });
     }
 }

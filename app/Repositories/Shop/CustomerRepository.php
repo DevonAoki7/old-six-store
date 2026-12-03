@@ -31,20 +31,13 @@ class CustomerRepository
     {
         $id = CustomerIdHelper::generateId();
 
-        $config = CustomerHashConfigModel::where(fn ($q) => $q->whereNull('min_id')->orWhere('min_id', '<=', $id))
-            ->where(fn ($q) => $q->whereNull('max_id')->orWhere('max_id', '>', $id))
-            ->orderByDesc('version')
-            ->firstOrFail();
-
-        $slot = CustomerIdHelper::hashValue((string) $id, (int) $config->shard_num);
-
-        $map = CustomerHashMapModel::where('version', $config->version)
-            ->where('hash_value', $slot)
-            ->firstOrFail();
+        // 配置/映射缺失是服务端配置错误，保持原来 firstOrFail 的"必须存在"语义
+        $table = $this->resolveTableById($id)
+            ?? throw new \RuntimeException('Customer shard config not found for id: ' . $id);
 
         $now = time();
         $inserted = $this->customerModel
-            ->setTable($map->table_name)
+            ->setTable($table)
             ->insertOrIgnore(array_merge($attrs, [
                 'id'         => $id,
                 'created_at' => $now,
@@ -57,9 +50,21 @@ class CustomerRepository
         }
 
         return $this->customerModel
-            ->setTable($map->table_name)
+            ->setTable($table)
             ->where('id', $id)
             ->first();
+    }
+
+    /**
+     * 按 id 定位分片表并查用户。供 UserProvider::retrieveById() 恢复 session 使用。
+     */
+    public function findById(int|string $id): ?CustomerModel
+    {
+        $table = $this->resolveTableById($id);
+
+        return $table
+            ? $this->customerModel->setTable($table)->where('id', $id)->first()
+            : null;
     }
 
     /**
@@ -76,5 +81,29 @@ class CustomerRepository
         }
 
         return $query->first();
+    }
+
+    /**
+     * id -> 分片表名：按 [min_id, max_id) 选最新 version/shard_num，
+     * 算 slot 后查 customer_hash_maps(version, hash_value) 得 table_name。
+     * 越界或无映射返回 null，由调用方决定是忽略还是报错。
+     */
+    private function resolveTableById(int|string $id): ?string
+    {
+        $config = CustomerHashConfigModel::where(fn ($q) => $q->whereNull('min_id')->orWhere('min_id', '<=', $id))
+            ->where(fn ($q) => $q->whereNull('max_id')->orWhere('max_id', '>', $id))
+            ->orderByDesc('version')
+            ->first();
+
+        if (! $config) {
+            return null;
+        }
+
+        $slot = CustomerIdHelper::hashValue((string) $id, (int) $config->shard_num);
+        $map = CustomerHashMapModel::where('version', $config->version)
+            ->where('hash_value', $slot)
+            ->first();
+
+        return $map?->table_name;
     }
 }

@@ -17,6 +17,7 @@ class AuthorizeRequest extends BaseRequest
             'nonce' => ['required', 'string'],
             'code_challenge' => ['nullable', 'string'],
             'code_challenge_method' => ['nullable', 'string'],
+            'token' => ['nullable', 'string']
         ];
     }
 }

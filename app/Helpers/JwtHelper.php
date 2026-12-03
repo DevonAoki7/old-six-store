@@ -7,7 +7,7 @@ use Firebase\JWT\Key;
 
 class JwtHelper
 {
-    private const ISSUER = 'old-six-store';
+    public const ISSUER = 'old-six-store';
     public static function signLoginJwt(int $userId): string
     {
         $now = time();
