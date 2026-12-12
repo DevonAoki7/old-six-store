@@ -17,4 +17,9 @@ class OauthRefreshTokenRepository
     {
         return $this->oauthRefreshTokenModel->create($data);
     }
+
+    public function findByToken(string $token): ?OauthRefreshTokenModel
+    {
+        return $this->oauthRefreshTokenModel->where('token', $token)->first();
+    }
 }

@@ -17,4 +17,17 @@ class OauthAccessTokenRepository
     {
         return $this->oauthAccessTokenModel->create($data);
     }
+
+    public function findById(int $id): ?OauthAccessTokenModel
+    {
+        return $this->oauthAccessTokenModel->find($id);
+    }
+
+    public function revoke(int $id): int
+    {
+        return $this->oauthAccessTokenModel
+            ->where('id', $id)
+            ->where('revoked', 0)
+            ->update(['revoked' => 1]);
+    }
 }

@@ -140,13 +140,24 @@ class OidcAuthBusiness
 
     public function token(array $params)
     {
-        // client 认证：Basic 头优先，body 兜底
+        // client 认证：Basic 头优先，body 兜底。两种 grant 共用。
         [$clientId, $clientSecret] = $this->resolveClientCredentials($params);
         $config = $clientId === null ? null : $this->authIdpConfigsRepository->findByAttr(['client_id' => $clientId]);
         if (! $config || ! hash_equals((string) $config->client_secret, (string) $clientSecret)) {
             throw new OidcException(OidcCode::INVALID_CLIENT, 'client auth failed', 401);
         }
 
+        // 按 grant_type 分流：授权凭证不同，后续签发流程各自独立。
+        return $params['grant_type'] === 'authorization_code'
+            ? $this->issueByCode($params, $clientId)
+            : $this->issueByRefreshToken($params, $clientId);
+    }
+
+    /**
+     * authorization_code 换 token：校验 code → 原子占用 → 签发 access/refresh/id_token。
+     */
+    private function issueByCode(array $params, string $clientId)
+    {
         // code 行校验
         $authCode = $this->oauthAuthCodeRepository->findByCode($params['code']);
         if (! $authCode
@@ -204,6 +215,65 @@ class OidcAuthBusiness
             'refresh_token' => $refresh->token,
             'id_token'      => $idToken,
             'expires_in'    => 3600,
+        ], Response::HTTP_OK, ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
+    }
+
+    /**
+     * refresh_token 换 token（不轮换）：
+     * 校验 refresh → 反查旧 access 拿主体/绑定 → 撤销旧 access → 签发新 access + id_token。
+     * refresh 行保持原样，响应不带 refresh_token，client 继续用原来那张。
+     */
+    private function issueByRefreshToken(array $params, string $clientId)
+    {
+        // 1. refresh 行校验
+        $refresh = $this->oauthRefreshTokenRepository->findByToken($params['refresh_token']);
+        if (! $refresh || $refresh->revoked || $refresh->expires_at <= time()) {
+            throw new OidcException(OidcCode::INVALID_GRANT, 'refresh token invalid or expired', Response::HTTP_BAD_REQUEST);
+        }
+
+        // 2. 反查旧 access：拿 user_id / client_id / scopes，同时校验 client 绑定
+        $oldAccess = $this->oauthAccessTokenRepository->findById($refresh->access_token_id);
+        if (! $oldAccess || $oldAccess->client_id !== $clientId) {
+            throw new OidcException(OidcCode::INVALID_GRANT, 'refresh token not linked to client', Response::HTTP_BAD_REQUEST);
+        }
+
+        // 3. 主体仍有效，顺便拿 email
+        $customer = $this->customerRepository->findById($oldAccess->user_id);
+        if (! $customer) {
+            throw new OidcException(OidcCode::INVALID_GRANT, 'subject missing', Response::HTTP_BAD_REQUEST);
+        }
+
+        // 4. 事务：撤销旧 access + 签发新 access。code_id 不传，留 NULL；refresh 行不动
+        $access = DB::connection('mysql_shop')->transaction(function () use ($oldAccess, $clientId) {
+            $this->oauthAccessTokenRepository->revoke($oldAccess->id);
+
+            return $this->oauthAccessTokenRepository->create([
+                'token'      => bin2hex(random_bytes(32)),
+                'user_id'    => $oldAccess->user_id,
+                'client_id'  => $clientId,
+                'scopes'     => $oldAccess->scopes,
+                'revoked'    => 0,
+                'expires_at' => time() + 3600,
+            ]);
+        });
+
+        // 5. 重签 id_token：不传 nonce
+        $idToken = JwtHelper::signIdToken([
+            'iss'            => $this->oidcBusiness->discovery(ShopHelper::getShop()->shop_name)['issuer'],
+            'aud'            => $clientId,
+            'sub'            => (string) $oldAccess->user_id,
+            'email'          => $customer->email,
+            'email_verified' => true,
+            'iat'            => time(),
+            'exp'            => time() + 3600,
+        ]);
+
+        // 6. 响应不带 refresh_token，client 继续用原来那张
+        return response()->json([
+            'token_type'   => 'Bearer',
+            'access_token' => $access->token,
+            'expires_in'   => 3600,
+            'id_token'     => $idToken,
         ], Response::HTTP_OK, ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
     }
 
@@ -311,23 +381,28 @@ class OidcAuthBusiness
 
         return $code;
     }
-    // RFC 6749 §2.3.1：client_id / client_secret 可以在 body，也可以在 Authorization 头里。
+    // RFC 6749 §2.3.1：client_id / client_secret 可以在 Authorization 头（basic），也可以在 body（post）。
     private function resolveClientCredentials(array $params): array
     {
         $header = (string) (request()->header('Authorization') ?? '');
 
-        if (strncasecmp($header, 'Basic ', 6) !== 0) {
-            return [null, null];
+        // client_secret_basic：凭证在 Authorization 头里，优先取
+        if (strncasecmp($header, 'Basic ', 6) === 0) {
+            $decoded = base64_decode(trim(substr($header, 6)), true); // strict
+            if ($decoded !== false && str_contains($decoded, ':')) {
+                [$clientId, $clientSecret] = explode(':', $decoded, 2); // secret 里可能有冒号
+                // RFC 6749 §2.3.1：拼之前各做一次 form-urlencode，这里还原
+                return [urldecode($clientId), urldecode($clientSecret)];
+            }
         }
 
-        $decoded = base64_decode(trim(substr($header, 6)), true); // strict
-        if ($decoded === false || ! str_contains($decoded, ':')) {
-            return [null, null];
+        // client_secret_post：凭证在 body 里，Basic 没取到时兜底
+        $clientId = $params['client_id'] ?? null;
+        $clientSecret = $params['client_secret'] ?? null;
+        if ($clientId !== null && $clientSecret !== null) {
+            return [(string) $clientId, (string) $clientSecret];
         }
 
-        [$clientId, $clientSecret] = explode(':', $decoded, 2); // secret 里可能有冒号
-
-        // RFC 6749 §2.3.1：拼之前各做一次 form-urlencode，这里还原
-        return [urldecode($clientId), urldecode($clientSecret)];
+        return [null, null];
     }
 }

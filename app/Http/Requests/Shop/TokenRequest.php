@@ -18,11 +18,17 @@ class TokenRequest extends BaseRequest
         $hasBasicAuth = $this->hasHeader('Authorization')
             && str_starts_with((string) $this->header('Authorization'), 'Basic ');
 
+        // 两种 grant 的授权凭证不同，按 grant_type 条件必填：
+        // authorization_code 带 code + redirect_uri；refresh_token 带 refresh_token。
+        $isCodeGrant = $this->input('grant_type') === 'authorization_code';
+        $isRefreshGrant = $this->input('grant_type') === 'refresh_token';
+
         return [
-            'grant_type' => ['required', 'string', 'in:authorization_code'],
-            'code' => ['required', 'string'],
-            'redirect_uri' => ['required', 'url'],
+            'grant_type' => ['required', 'string', 'in:authorization_code,refresh_token'],
+            'code' => [Rule::requiredIf($isCodeGrant), 'sometimes', 'string'],
+            'redirect_uri' => [Rule::requiredIf($isCodeGrant), 'sometimes', 'url'],
             'code_verifier' => ['nullable', 'string', 'regex:/^[A-Za-z0-9\-._~]{43,128}$/'],
+            'refresh_token' => [Rule::requiredIf($isRefreshGrant), 'sometimes', 'string'],
             'client_id' => [Rule::requiredIf(! $hasBasicAuth), 'sometimes', 'string'],
             'client_secret' => [Rule::requiredIf(! $hasBasicAuth), 'sometimes', 'string'],
         ];

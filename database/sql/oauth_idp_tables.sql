@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS oauth_auth_codes (
 CREATE TABLE IF NOT EXISTS oauth_access_tokens (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     token       CHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT 'access token，bin2hex(random_bytes(32))',
-    code_id     BIGINT UNSIGNED NOT NULL COMMENT '来源：oauth_auth_codes.id',
+    code_id     BIGINT UNSIGNED NULL DEFAULT NULL COMMENT '来源：oauth_auth_codes.id，authorization_code 分支有值，refresh 分支为 NULL',
     user_id     BIGINT UNSIGNED NOT NULL COMMENT '主体 sub',
     client_id   VARCHAR(64) NOT NULL COMMENT '绑定 client',
     scopes      VARCHAR(255) NOT NULL DEFAULT '',
