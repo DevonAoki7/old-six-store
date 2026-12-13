@@ -2,6 +2,8 @@
 
 namespace App\Business\Shop;
 
+use App\Helpers\ShopHelper;
+use App\Models\Shop\CustomerModel;
 use App\Repositories\Shop\CustomerRepository;
 use App\Services\Elasticsearch\EsClient;
 use Illuminate\Support\Facades\Log;
@@ -43,6 +45,38 @@ class CustomerEsBusiness
             ]);
         }
         return $stats;
+    }
+
+    /**
+     * 单个用户同步到 ES（注册成功后调用）。
+     *
+     * 复用全量同步同一套 filterFields，保证字段白名单和类型转换规则一致。
+     * 目标写别名 {shopName}_customer，ES 自动路由到当前真名索引，
+     * 全量重建切别名后这里无需改动。
+     */
+    public function syncOne(CustomerModel $customer): array
+    {
+        $shopName = ShopHelper::getShop()->shop_name;
+        $alias = "{$shopName}_customer";
+
+        // 别名不存在（还没跑过全量同步）时不能写：ES 的 auto_create_index 会把别名当真名
+        // 索引自动建出来，之后 reSync 切别名会因"别名与真名索引同名"失败。跳过即可，
+        // 该用户会在后续全量同步时补进去。
+        $aliasResult = $this->esClient->getAlias($alias);
+        if ($aliasResult['status'] !== 200) {
+            Log::warning('ES 别名不存在，跳过单条同步', [
+                'alias' => $alias,
+                'status' => $aliasResult['status'],
+                'customer_id' => $customer->id,
+            ]);
+            return [];
+        }
+
+        return $this->esClient->index(
+            $alias,
+            $customer->id,
+            $this->filterFields($customer->toArray())
+        );
     }
 
     private function resolveOldIndexes(string $alias): array

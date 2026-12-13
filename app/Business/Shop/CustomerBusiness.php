@@ -3,6 +3,7 @@
 namespace App\Business\Shop;
 
 use App\Constants\LoginTypes;
+use App\Business\Shop\CustomerEsBusiness;
 use App\Enums\LoginCode;
 use App\Exceptions\LoginException;
 use App\Repositories\Shop\CustomerRepository;
@@ -18,9 +19,15 @@ use Illuminate\Support\Facades\Crypt;
 class CustomerBusiness
 {
     private CustomerRepository $customerRepository;
-    public function __construct(CustomerRepository $customerRepository)
+    private CustomerEsBusiness $customerEsBusiness;
+
+    public function __construct(
+        CustomerRepository $customerRepository,
+        CustomerEsBusiness $customerEsBusiness
+    )
     {
         $this->customerRepository = $customerRepository;
+        $this->customerEsBusiness = $customerEsBusiness;
     }
 
     public function login(array $params)
@@ -60,6 +67,19 @@ class CustomerBusiness
                         'is_email_subscribed' => $isEmailSubscribed,
                         'country_code' => ShopHelper::getShopCountryCode() ?: null,
                     ]);
+
+                    // 新建成功后单条同步 ES。ES 故障不能阻断注册，只记日志。
+                    if ($user) {
+                        try {
+                            $this->customerEsBusiness->syncOne($user);
+                        } catch (\Throwable $e) {
+                            Log::error('注册后同步 ES 失败', [
+                                'id'    => $user->id,
+                                'email' => $user->email,
+                                'msg'   => $e->getMessage(),
+                            ]);
+                        }
+                    }
                 } elseif (empty($user->country_code) && ShopHelper::getShopCountryCode() !== '') {
                     $user->country_code = ShopHelper::getShopCountryCode();
                     $user->save();

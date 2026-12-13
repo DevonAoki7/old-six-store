@@ -50,7 +50,7 @@ class EsClient
 
     public function index(string $index, int|string $id, array $doc): array
     {
-        return Http::put("{$this->baseUrl}/{$index}/_doc/{$id}", $doc)->json();
+        return Http::put("{$this->baseUrl}/{$index}/_doc/{$id}", $doc)->throw()->json();
     }
 
     public function delete(string $index, int|string $id): array
