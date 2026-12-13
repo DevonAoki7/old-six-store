@@ -106,4 +106,28 @@ class CustomerRepository
 
         return $map?->table_name;
     }
+
+    /**
+     * 全部分片表名（走默认 mysql 连接，不受 mysql_shop 影响）。
+     * 和 findByEmail() 里取表名的方式一致。
+     */
+    public function getShardTables(): array
+    {
+        return CustomerHashMapModel::distinct()->pluck('table_name')->all();
+    }
+
+    /**
+     * 按游标查一批：id > afterId，id 升序，用于全量遍历不漏数据。
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, CustomerModel>
+     */
+    public function getByCursor(string $table, int $afterId, int $limit)
+    {
+        return $this->customerModel->setTable($table)
+            ->where('id', '>', $afterId)
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+    }
+
 }

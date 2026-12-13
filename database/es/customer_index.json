@@ -1,0 +1,60 @@
+{
+  "settings": {
+    "index": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "max_ngram_diff": 29
+    },
+    "analysis": {
+      "normalizer": {
+        "lowercase_normalizer": {
+          "type": "custom",
+          "filter": ["lowercase"]
+        }
+      },
+      "tokenizer": {
+        "name_edge_ngram": {
+          "type": "edge_ngram",
+          "min_gram": 1,
+          "max_gram": 30,
+          "token_chars": ["letter", "digit", "punctuation"]
+        }
+      },
+      "analyzer": {
+        "name_prefix_index": {
+          "type": "custom",
+          "tokenizer": "name_edge_ngram",
+          "filter": ["lowercase"]
+        },
+        "name_prefix_search": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": ["lowercase"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "properties": {
+      "id":                       { "type": "keyword" },
+      "email":                    { "type": "keyword", "normalizer": "lowercase_normalizer" },
+      "first_name":               { "type": "text", "analyzer": "name_prefix_index", "search_analyzer": "name_prefix_search", "fields": { "kw": { "type": "keyword", "normalizer": "lowercase_normalizer" } } },
+      "last_name":                { "type": "text", "analyzer": "name_prefix_index", "search_analyzer": "name_prefix_search", "fields": { "kw": { "type": "keyword", "normalizer": "lowercase_normalizer" } } },
+      "email_verified_at":        { "type": "integer" },
+      "phone":                    { "type": "keyword" },
+      "country_code":             { "type": "keyword" },
+      "state":                    { "type": "keyword" },
+      "shopify_gid":              { "type": "keyword" },
+      "shopify_customer_id":      { "type": "keyword" },
+      "shopify_created_at":       { "type": "integer" },
+      "shopify_updated_at":       { "type": "integer" },
+      "email_marketing_state":    { "type": "keyword" },
+      "is_email_subscribed":      { "type": "boolean" },
+      "phone_marketing_state":    { "type": "keyword" },
+      "marketing_collected_from": { "type": "keyword" },
+      "is_del":                   { "type": "boolean" },
+      "created_at":               { "type": "integer" },
+      "updated_at":               { "type": "integer" }
+    }
+  }
+}
