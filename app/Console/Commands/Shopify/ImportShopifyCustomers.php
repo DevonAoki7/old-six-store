@@ -174,6 +174,8 @@ class ImportShopifyCustomers extends Command
             'phone_marketing_state'    => $node['defaultPhoneNumber']['marketingState'] ?? null,
             'marketing_collected_from' => $node['defaultPhoneNumber']['marketingCollectedFrom'] ?? null,
             'email_verified_at'        => ! empty($node['verifiedEmail']) ? time() : null,
+            'register_device_platform' => 'shopify', // 来源固定：对齐 mmos 的 SOURCE_SHOPIFY
+            // 其余会员字段（level/reg_type/channel/VIP 时间等）Shopify 无数据来源，保持默认/NULL
             // is_email_subscribed 是登录页勾选字段，Shopify 无对应，保持 NULL
             // created_at / updated_at 由 insertOrIgnore 统一写当前时间
         ];

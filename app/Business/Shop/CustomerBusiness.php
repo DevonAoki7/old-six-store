@@ -66,6 +66,8 @@ class CustomerBusiness
                         'password' => $password,
                         'is_email_subscribed' => $isEmailSubscribed,
                         'country_code' => ShopHelper::getShopCountryCode() ?: null,
+                        'register_device_platform' => 'web',   // 网站注册，对齐 mmos 的 web/shopify 二分
+                        'reg_type' => 1,                        // 邮箱注册
                     ]);
 
                     // 新建成功后单条同步 ES。ES 故障不能阻断注册，只记日志。
