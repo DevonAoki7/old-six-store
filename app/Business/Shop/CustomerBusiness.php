@@ -3,7 +3,6 @@
 namespace App\Business\Shop;
 
 use App\Constants\LoginTypes;
-use App\Business\Shop\CustomerEsBusiness;
 use App\Enums\LoginCode;
 use App\Exceptions\LoginException;
 use App\Repositories\Shop\CustomerRepository;
@@ -15,19 +14,17 @@ use App\Helpers\JwtHelper;
 use App\Models\Shop\CustomerModel;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
+use App\Events\Shop\CustomerRegisteredEvent;
 
 class CustomerBusiness
 {
     private CustomerRepository $customerRepository;
-    private CustomerEsBusiness $customerEsBusiness;
 
     public function __construct(
-        CustomerRepository $customerRepository,
-        CustomerEsBusiness $customerEsBusiness
+        CustomerRepository $customerRepository
     )
     {
         $this->customerRepository = $customerRepository;
-        $this->customerEsBusiness = $customerEsBusiness;
     }
 
     public function login(array $params)
@@ -69,18 +66,9 @@ class CustomerBusiness
                         'register_device_platform' => 'web',   // 网站注册，对齐 mmos 的 web/shopify 二分
                         'reg_type' => 1,                        // 邮箱注册
                     ]);
-
-                    // 新建成功后单条同步 ES。ES 故障不能阻断注册，只记日志。
+                    // 新建成功后派发注册事件，同步 ES 等后处理由监听器负责
                     if ($user) {
-                        try {
-                            $this->customerEsBusiness->syncOne($user);
-                        } catch (\Throwable $e) {
-                            Log::error('注册后同步 ES 失败', [
-                                'id'    => $user->id,
-                                'email' => $user->email,
-                                'msg'   => $e->getMessage(),
-                            ]);
-                        }
+                        event(new CustomerRegisteredEvent($user));
                     }
                 } elseif (empty($user->country_code) && ShopHelper::getShopCountryCode() !== '') {
                     $user->country_code = ShopHelper::getShopCountryCode();
