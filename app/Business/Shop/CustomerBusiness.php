@@ -55,7 +55,7 @@ class CustomerBusiness
         $shop = ShopHelper::getShop();
         $lockKey = $shop->shop_name . ':register:email:' . md5($email);
         try {
-            return Cache::lock($lockKey, 10)->block(5, function () use ($email, $password, $isEmailSubscribed) {
+            return Cache::lock($lockKey, 10)->block(5, function () use ($email, $password, $isEmailSubscribed, $shop) {
                 $user = $this->customerRepository->findByEmail($email);
                 if (empty($user)) {
                     $user = $this->customerRepository->insertOrIgnore([
@@ -68,7 +68,7 @@ class CustomerBusiness
                     ]);
                     // 新建成功后派发注册事件，同步 ES 等后处理由监听器负责
                     if ($user) {
-                        event(new CustomerRegisteredEvent($user));
+                        event(new CustomerRegisteredEvent($user, $shop->shop_name));
                     }
                 } elseif (empty($user->country_code) && ShopHelper::getShopCountryCode() !== '') {
                     $user->country_code = ShopHelper::getShopCountryCode();

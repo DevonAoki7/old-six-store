@@ -10,5 +10,8 @@ class CustomerRegisteredEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
-    public function __construct(public CustomerModel $customer) {}
+    public function __construct(
+        public CustomerModel $customer,
+        public string $shopName
+    ) {}
 }
